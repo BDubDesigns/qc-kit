@@ -21,6 +21,13 @@ npm install --save-exact "@qcfailed/kit@github:BDubDesigns/qc-kit#v0.1.0"
 
 `dist/` is committed so this works without a build step; CI checks it matches the source.
 
+npm 12 refuses git dependencies unless the project opts in, so add an `.npmrc` beside its
+`package.json` (game-starter has it):
+
+```ini
+allow-git=root
+```
+
 ## e2e-shards
 
 CI runs the browser tests on several machines at once, and the run takes as long as the slowest
