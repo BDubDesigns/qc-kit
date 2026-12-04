@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test
+      # dist/ is committed, because projects install this repo straight from a git tag: it must be
+      # what the source builds.
+      - run: npm run build
+      - name: Check dist/ is up to date
+        run: test -z "$(git status --porcelain -- dist)" || (git status -- dist; echo "dist/ is stale - run npm run build and commit it"; exit 1)

@@ -1,0 +1,21 @@
+name: Find the e2e timings
+description: >-
+  The id of the newest e2e-timings artifact a main run of this repo recorded, or empty. Look it up
+  once per run (in its own job) so every shard reads the same timings.
+outputs:
+  artifact:
+    description: The artifact's id, or empty when there is none (the shards then split by count).
+    value: ${{ steps.find.outputs.artifact }}
+runs:
+  using: composite
+  steps:
+    - id: find
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        id=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=e2e-timings&per_page=30" \
+          --jq '[.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main"
+            and .workflow_run.head_repository_id == ${{ github.repository_id }})][0].id // ""') || id=""
+        echo "artifact=$id" >> "$GITHUB_OUTPUT"
+        echo "Timings artifact: ${id:-none, the shards split by count}"

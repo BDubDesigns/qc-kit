@@ -1,0 +1,7 @@
+node_modules
+*.log
+.DS_Store
+# Agents' local copies of the repo and scratch scripts: never committed, and lint and Prettier
+# (which reads this file) skip them.
+.claude/worktrees/
+*.tmp.mjs
