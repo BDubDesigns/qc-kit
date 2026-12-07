@@ -4,9 +4,10 @@ QC Failed's shared code: anything more than one of our games or sites uses lives
 instead of being copied between repos. Each project installs it by exact version, so a change here
 reaches a project only when that project bumps the version in a PR.
 
-| Piece                       | What it does                                                            | Since |
-| --------------------------- | ----------------------------------------------------------------------- | ----- |
-| [`e2e-shards`](#e2e-shards) | Splits Playwright tests across CI machines by each test's measured time | 0.1.0 |
+| Piece                       | What it does                                                             | Since |
+| --------------------------- | ------------------------------------------------------------------------ | ----- |
+| [`e2e-shards`](#e2e-shards) | Splits Playwright tests across CI machines by each test's measured time  | 0.1.0 |
+| [`hit-map`](#hit-map)       | Maps and tests where a tap, drag or aim counts as a hit, asking the game | 0.2.0 |
 
 New games start from [game-starter](https://github.com/BDubDesigns/game-starter), which already uses
 it. The lessons behind each piece are in Notion's Testing playbook (QC Failed).
@@ -124,6 +125,51 @@ How it behaves:
 
 `@qcfailed/kit/e2e-shards` also exports the pure planning functions (`planShards`, `mergeTimings`,
 `parseTimings`, `typicalTime`) if a project needs them directly.
+
+## hit-map
+
+Where does a finger count? A hose aimed into a trough, a brush on a coat, food held to a mouth, a
+tap on a picture word: every game with a target has to get this right, and it's hard to see when
+it's wrong. hit-map asks the game itself, through a test hook, at each point, so a test checks what
+the rules decide, not what a stand-in thinks. It came from Unicorn Ranch, where a map of every
+finger point turned "aiming into the trough doesn't fill it" into three exact bugs in minutes. The
+lessons are in Notion's Testing playbook.
+
+The game exposes a yes/no hook under `?test` (Unicorn Ranch's `landing()` says whether the hose's
+water lands in the trough). Then, in a Playwright test:
+
+```ts
+import { checkHits, drawHitMap, hitMap } from '@qcfailed/kit/hit-map';
+
+const options = {
+  probe: (page: Page) => page.evaluate(() => window.landing().inTrough),
+  // The hose aims 75 px above the finger, so the finger goes 75 px below each aim point.
+  finger: (p: ScreenPoint) => ({ x: p.x, y: p.y + 75 }),
+};
+
+// A test: points chosen from the target's own shape, each a fresh press. Throws one error
+// listing every point that was wrong ("should hit, but missed: the back wall (212, 301)").
+await checkHits(
+  page,
+  {
+    hit: [{ ...backWall, label: 'the back wall' }],
+    miss: [{ ...frontOfWall, label: 'the front of its wall' }],
+  },
+  options,
+);
+
+// A map, for a PR or a bug hunt: sweep a region in one drag, then draw it (green hits, red misses).
+const map = await hitMap(page, { x: 0, y: 150, width: 300, height: 300 }, 10, options);
+await drawHitMap(page, map.points, 'test-results/aim-map.png', { hitsOnly: true });
+```
+
+- It waits the page's animation frames after each move (3 by default, `frames`), never a guessed
+  timeout: a map read a frame early shows holes that aren't there.
+- The finger is the mouse (the game should read pointer events, which covers mouse and touch).
+- `checkHits` is for pass or fail; `hitMap` is for seeing (961 points take about a minute on a GPU,
+  so keep sweeps out of CI unless they're small). `nextFrames` and `probeAt` are exported too.
+- Check points from the target's shape (in the opening, on its wall, under it, at its edges), and
+  see a regression check fail on the old code before trusting it.
 
 ## Adding a piece
 
