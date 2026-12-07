@@ -15,3 +15,8 @@ QC Failed's shared code, used by its games and sites (README.md lists each piece
 - Branch and PR for changes; Brandon decides merges unless a project's own rules say otherwise.
 - The lessons behind each piece live in Notion (QC Failed → Testing playbook and Shared code &
   templates); keep them current.
+- **Lessons outlive games** (Brandon's rule). A game may be short-lived; what it teaches must not
+  be. When a bug, playtest or mistake teaches something that would make another project better,
+  save it somewhere that outlives the repo, in the same session: the lesson in Notion's Testing
+  playbook (or the right QC Failed page), reusable code here, workflow rules in game-starter's
+  AGENTS.md. No project is a waste if its lessons are kept.

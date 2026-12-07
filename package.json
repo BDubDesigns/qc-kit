@@ -1,6 +1,6 @@
 {
   "name": "@qcfailed/kit",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "QC Failed's shared code for its games and sites: one folder per piece, installed by exact version.",
   "type": "module",
   "repository": "github:BDubDesigns/qc-kit",
@@ -9,7 +9,8 @@
   ],
   "exports": {
     "./e2e-shards": "./dist/e2e-shards/plan.js",
-    "./e2e-shards/reporter": "./dist/e2e-shards/reporter.js"
+    "./e2e-shards/reporter": "./dist/e2e-shards/reporter.js",
+    "./hit-map": "./dist/hit-map/index.js"
   },
   "bin": {
     "qc-merge-timings": "dist/e2e-shards/merge.js"
