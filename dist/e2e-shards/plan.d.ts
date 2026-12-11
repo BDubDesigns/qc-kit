@@ -48,3 +48,27 @@ export declare function planShards(units: readonly Unit[], timings: Record<strin
  * more (deleted or renamed) is dropped.
  */
 export declare function mergeTimings(previous: Timings | null, shards: readonly ShardTimes[], now: Date, weight?: number): Timings;
+/** How `planMachines` sizes a run. */
+export interface MachineRules {
+    /** Each machine's planned test time should come in under this (ms). */
+    targetMs: number;
+    /** Never more machines than this: keep a run within about half the jobs GitHub runs at once. */
+    max: number;
+    /** Never fewer than this. */
+    min: number;
+    /** Time each machine spends inside the target but outside the measured tests (ms), e.g. a build. */
+    overheadMs: number;
+    /** Machines when there are no timings yet (a new repo, or timings expired). */
+    fallback: number;
+}
+/**
+ * How many CI machines a run needs: the fewest whose split (planShards, as each machine will plan
+ * it) keeps every machine under the target, capped at `max`. It sees only the tests the timings
+ * know (it runs before Playwright lists them), so a PR's new tests count from main's next run.
+ * Returns the count and each machine's planned ms for it.
+ */
+export declare function planMachines(timings: Record<string, number> | null, rules: MachineRules): {
+    machines: number;
+    load: number[];
+    reason: string;
+};

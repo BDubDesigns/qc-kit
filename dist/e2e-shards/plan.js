@@ -84,3 +84,30 @@ export function mergeTimings(previous, shards, now, weight = NEW_RUN_WEIGHT) {
     }
     return { version: 1, updated: now.toISOString(), runs: (previous?.runs ?? 0) + 1, tests };
 }
+/**
+ * How many CI machines a run needs: the fewest whose split (planShards, as each machine will plan
+ * it) keeps every machine under the target, capped at `max`. It sees only the tests the timings
+ * know (it runs before Playwright lists them), so a PR's new tests count from main's next run.
+ * Returns the count and each machine's planned ms for it.
+ */
+export function planMachines(timings, rules) {
+    const max = Math.max(1, Math.floor(rules.max));
+    const min = Math.min(max, Math.max(1, Math.floor(rules.min)));
+    const keys = timings ? Object.keys(timings) : [];
+    if (!timings || keys.length === 0) {
+        const machines = Math.min(max, Math.max(min, Math.floor(rules.fallback)));
+        return { machines, load: [], reason: 'no timings yet' };
+    }
+    const units = keys.map((key) => ({ keys: [key] }));
+    // More machines than tests would sit idle.
+    const most = Math.max(min, Math.min(max, keys.length));
+    let plan = { machines: most, load: [] };
+    for (let machines = min; machines <= most; machines++) {
+        const { load } = planShards(units, timings, machines);
+        plan = { machines, load };
+        if (Math.max(...load) + rules.overheadMs <= rules.targetMs) {
+            return { ...plan, reason: 'the fewest under the target' };
+        }
+    }
+    return { ...plan, reason: `capped at ${max}: over the target` };
+}

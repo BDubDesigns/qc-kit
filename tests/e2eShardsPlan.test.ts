@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   mergeTimings,
   parseTimings,
+  planMachines,
   planShards,
   typicalTime,
   type Timings,
@@ -98,5 +99,41 @@ describe('typicalTime', () => {
     expect(typicalTime({ a: 1, b: 9, c: 3 })).toBe(3);
     expect(typicalTime({ a: 2, b: 4 })).toBe(3);
     expect(typicalTime({})).toBe(1000);
+  });
+});
+
+describe('planMachines', () => {
+  const rules = { targetMs: 100, max: 8, min: 1, overheadMs: 0, fallback: 4 };
+
+  it('picks the fewest machines that keep each under the target', () => {
+    // 360 ms of tests in 30s: four machines of 90, where three would need 120.
+    const times = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`t${i}`, 30]));
+    const plan = planMachines(times, rules);
+    expect(plan.machines).toBe(4);
+    expect(plan.load).toEqual([90, 90, 90, 90]);
+  });
+
+  it("counts each machine's own setup toward the target", () => {
+    const times = Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`t${i}`, 30]));
+    expect(planMachines(times, { ...rules, overheadMs: 20 }).machines).toBe(6);
+  });
+
+  it('allows for a split that cannot be even, not just the total over the target', () => {
+    // 200 ms in all would be two machines, but 70 + 70 + 60 can't make two of 100.
+    expect(planMachines({ a: 70, b: 70, c: 60 }, rules).machines).toBe(3);
+  });
+
+  it('stops at the cap, and never plans more machines than tests', () => {
+    const slow = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`t${i}`, 90]));
+    const capped = planMachines(slow, rules);
+    expect(capped.machines).toBe(8);
+    expect(capped.reason).toMatch(/capped/);
+    expect(planMachines({ a: 500, b: 500 }, rules).machines).toBe(2);
+    expect(planMachines({ a: 10, b: 10 }, { ...rules, min: 3 }).machines).toBe(3);
+  });
+
+  it('uses the fallback (within min and max) when there are no timings', () => {
+    expect(planMachines(null, rules)).toEqual({ machines: 4, load: [], reason: 'no timings yet' });
+    expect(planMachines({}, { ...rules, fallback: 20 }).machines).toBe(8);
   });
 });

@@ -1,0 +1,53 @@
+name: Plan the e2e machines
+description: >-
+  How many e2e machines this run needs, from the timings find-timings found: the fewest that keep
+  each machine under the target, capped. Outputs a matrix for the e2e job. Run it once per run, in
+  the same job as find-timings.
+inputs:
+  artifact:
+    description: The artifact id from find-timings (may be empty).
+    required: true
+  target-minutes:
+    description: Each machine's planned test time should come in under this.
+    default: '4'
+  max:
+    description: >-
+      Never more machines than this. GitHub's free plan runs 20 jobs at once; about half lets two
+      PRs test side by side.
+    default: '8'
+  min:
+    description: Never fewer machines than this.
+    default: '1'
+  overhead-seconds:
+    description: Time each machine spends inside the target but outside the measured tests.
+    default: '0'
+  fallback:
+    description: Machines when there are no timings yet (empty means max).
+    default: ''
+outputs:
+  count:
+    description: How many machines.
+    value: ${{ steps.plan.outputs.count }}
+  matrix:
+    description: The machines' numbers as a JSON array ([1, 2, 3]), for strategy.matrix.
+    value: ${{ steps.plan.outputs.matrix }}
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        ARTIFACT: ${{ inputs.artifact }}
+        DIR: ${{ runner.temp }}/qc-plan-machines
+      run: |
+        mkdir -p "$DIR"
+        if [ -n "$ARTIFACT" ]; then
+          gh api "repos/${{ github.repository }}/actions/artifacts/$ARTIFACT/zip" > "$DIR/timings.zip" \
+            && unzip -o -q "$DIR/timings.zip" -d "$DIR" || echo "No timings: using the fallback"
+        fi
+        # The kit's own built planner, from this action's checkout (the runner's Node runs it).
+        node "$GITHUB_ACTION_PATH/../../dist/e2e-shards/machines.js" "$DIR/e2e-timings.json" \
+          --target-minutes "${{ inputs.target-minutes }}" --max "${{ inputs.max }}" \
+          --min "${{ inputs.min }}" --overhead-seconds "${{ inputs.overhead-seconds }}" \
+          --fallback "${{ inputs.fallback }}"

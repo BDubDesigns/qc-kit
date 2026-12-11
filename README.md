@@ -8,6 +8,10 @@ reaches a project only when that project bumps the version in a PR.
 | --------------------------- | ------------------------------------------------------------------------ | ----- |
 | [`e2e-shards`](#e2e-shards) | Splits Playwright tests across CI machines by each test's measured time  | 0.1.0 |
 | [`hit-map`](#hit-map)       | Maps and tests where a tap, drag or aim counts as a hit, asking the game | 0.2.0 |
+| [`back-guard`](#back-guard) | The phone's back button pauses the game instead of leaving it            | 0.3.0 |
+| [`dig`](#dig)               | Digging a hole and pushing its dirt back in (rules), and its soil (view) | 0.3.0 |
+
+`e2e-shards` also sizes CI since 0.3.0: [CI that sizes itself](#ci-that-sizes-itself).
 
 New games start from [game-starter](https://github.com/BDubDesigns/game-starter), which already uses
 it. The lessons behind each piece are in Notion's Testing playbook (QC Failed).
@@ -17,7 +21,7 @@ it. The lessons behind each piece are in Notion's Testing playbook (QC Failed).
 Until there's an npm scope, install straight from a release tag:
 
 ```bash
-npm install --save-exact "@qcfailed/kit@github:BDubDesigns/qc-kit#v0.1.0"
+npm install --save-exact "@qcfailed/kit@github:BDubDesigns/qc-kit#v0.3.0"
 ```
 
 `dist/` is committed so this works without a build step; CI checks it matches the source.
@@ -123,8 +127,75 @@ How it behaves:
 - Add it when a project's browser tests first outgrow one machine (about 5 minutes); before that,
   one machine with no matrix is simpler.
 
-`@qcfailed/kit/e2e-shards` also exports the pure planning functions (`planShards`, `mergeTimings`,
-`parseTimings`, `typicalTime`) if a project needs them directly.
+`@qcfailed/kit/e2e-shards` also exports the pure planning functions (`planShards`, `planMachines`,
+`mergeTimings`, `parseTimings`, `typicalTime`) if a project needs them directly.
+
+### CI that sizes itself
+
+The split above still needs someone to choose how many machines, and to notice when the tests
+outgrow them (on Unicorn Ranch, a day's new lessons took each machine from 3 to 10 minutes before
+anyone saw). Since 0.3.0 the timings job also works out the count: the fewest machines whose
+split keeps each one under a target (4 minutes by default), capped (8 by default). The e2e job's
+matrix comes from that, so CI grows and shrinks with the tests.
+
+A changing count needs one fixed check for branch protection: a gate job that passes only when
+every machine did. Require `check` and `e2e-passed`, never the `e2e (N)` jobs, and protection
+never has to change as the count does.
+
+```yaml
+jobs:
+  timings:
+    runs-on: ubuntu-latest
+    permissions: { actions: read }
+    outputs:
+      artifact: ${{ steps.find.outputs.artifact }}
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - id: find
+        uses: BDubDesigns/qc-kit/actions/find-timings@v0.3.0
+      - id: plan
+        uses: BDubDesigns/qc-kit/actions/plan-machines@v0.3.0
+        with:
+          artifact: ${{ steps.find.outputs.artifact }}
+          target-minutes: 4 # each machine's tests, planned
+          max: 8 # GitHub's free plan runs 20 jobs at once: two PRs side by side
+
+  e2e:
+    needs: timings
+    runs-on: ubuntu-latest
+    permissions: { actions: read, contents: read }
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.timings.outputs.matrix) }}
+    steps:
+      # ...exactly as above: checkout, browser, download-timings, playwright test --shard,
+      # upload e2e-times...
+
+  # The one required check: passes only if every machine did. `always()`, not `!cancelled()`:
+  # a required check that's skipped counts as passed, so the gate must run and fail instead.
+  e2e-passed:
+    needs: e2e
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.e2e.result }}" = success
+
+  record-timings:
+    # ...as above, unchanged...
+```
+
+How it behaves:
+
+- It plans from the tests main's timings know (it runs before Playwright lists them), each test on
+  its own. A PR's new tests get counted from main's next run; serial groups can make a machine run
+  a little over. The target sits under the 5-minute mark for that headroom.
+- No timings yet (a new repo, or timings expired): `fallback` machines, the cap unless set.
+- `overhead-seconds` adds time each machine spends inside your measure but outside the tests (if
+  you time the whole `playwright test` step, its build of the game).
+- It assumes one test at a time per machine (`workers: 1` on CI), as our games run.
+- `qc-plan-machines` (the same planner, as a command) and `planMachines` are exported too; the
+  action runs the kit's built copy with the runner's Node, so the timings job needs no `npm ci`.
 
 ## hit-map
 
@@ -170,6 +241,57 @@ await drawHitMap(page, map.points, 'test-results/aim-map.png', { hitsOnly: true 
   so keep sweeps out of CI unless they're small). `nextFrames` and `probeAt` are exported too.
 - Check points from the target's shape (in the opening, on its wall, under it, at its edges), and
   see a regression check fail on the old code before trusting it.
+
+## back-guard
+
+On a phone, back (Android's gesture or button, iPhone Safari's edge swipe) leaves the page, and a
+small child's thumb near the edge while dragging finds it by accident. `BackGuard` turns the first
+back into a pause instead; a second back leaves as usual (the grown-ups' way out). It came from
+Unicorn Ranch.
+
+```ts
+import { BackGuard } from '@qcfailed/kit/back-guard';
+
+const backGuard = new BackGuard(() => game.pause());
+// ...in the handler of the tap that plays on again:
+backGuard.arm();
+```
+
+- Arming adds one history entry (same address) for back to take away. Chrome skips entries a page
+  adds without a tap, so it arms itself on the first tap (`pointerup`, `click` or a key; a touch's
+  `pointerdown` doesn't count), and the game arms it again from the tap that resumes. It never
+  re-arms by itself: that's what lets a second back leave.
+- `armed` says whether back would pause now. A reload while armed keeps its entry.
+- Test it in the game's own e2e too, on a phone viewport (`page.goBack()` after a tap).
+
+## dig
+
+A hole dug with a shovel and its dirt pushed back in by hand, for any game that plants. From
+Unicorn Ranch's planting (itself from Empty Your Warchest's farming), made for a five-year-old:
+nothing to get wrong, and every stroke counts.
+
+- `@qcfailed/kit/dig`: the rules, numbers only. `digMore` digs as far as the blade is dragged
+  toward the player (down the screen) within reach; the dirt lies round the rim in `sectors`
+  heaps (`fullHeaps`); `push` moves a heap in by a stroke inward over it (some from each beside
+  it), and `isCovered` / `coveredShare` say when enough is back in. Plain immutable values; the
+  game passes its `DigRules` and `CoverRules` from its data.
+- `@qcfailed/kit/dig/soil` (a view; needs `three`): `SoilPatch` draws it as one bent grid, the
+  bowl, the heaps moving in as they're pushed, the mound over a covered seed, crumbs and tilled
+  ridges. Pass its looks, your material and your seeded random numbers; add `shade` to the
+  material's `onBeforeCompile`; call `update({ dug, open, heaps, rise })` when the state changes.
+  It bends only the grid round the hole, only when what it shows has changed, so it suits a budget
+  phone. `heightAt` and `heapSpot` place a seed, a tool or a hand on it.
+
+```ts
+import { digMore, fullHeaps, push, isCovered } from '@qcfailed/kit/dig';
+import { SoilPatch } from '@qcfailed/kit/dig/soil';
+
+const soil = new SoilPatch(data.soil, material, rng.next);
+material.onBeforeCompile = soil.shade;
+scene.add(soil.mesh);
+dug = digMore(dug, from, to, data.dig);
+soil.update({ dug, open: 1, heaps, rise: 0 });
+```
 
 ## Adding a piece
 
