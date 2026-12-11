@@ -109,5 +109,6 @@ export function planMachines(timings, rules) {
             return { ...plan, reason: 'the fewest under the target' };
         }
     }
-    return { ...plan, reason: `capped at ${max}: over the target` };
+    const why = most < max ? `one test a machine (${keys.length} tests)` : `capped at ${max}`;
+    return { ...plan, reason: `${why}: over the target` };
 }

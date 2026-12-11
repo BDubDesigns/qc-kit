@@ -128,7 +128,9 @@ describe('planMachines', () => {
     const capped = planMachines(slow, rules);
     expect(capped.machines).toBe(8);
     expect(capped.reason).toMatch(/capped/);
-    expect(planMachines({ a: 500, b: 500 }, rules).machines).toBe(2);
+    const few = planMachines({ a: 500, b: 500 }, rules);
+    expect(few.machines).toBe(2);
+    expect(few.reason).toBe('one test a machine (2 tests): over the target');
     expect(planMachines({ a: 10, b: 10 }, { ...rules, min: 3 }).machines).toBe(3);
   });
 
