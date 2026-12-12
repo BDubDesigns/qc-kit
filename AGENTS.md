@@ -20,3 +20,33 @@ QC Failed's shared code, used by its games and sites (README.md lists each piece
   save it somewhere that outlives the repo, in the same session: the lesson in Notion's Testing
   playbook (or the right QC Failed page), reusable code here, workflow rules in game-starter's
   AGENTS.md. No project is a waste if its lessons are kept.
+
+## Adding logs to a game
+
+Every game logs its playtests and can send a log home from a phone (README: `logs`, `perf`,
+`debug-menu`). game-starter has all of this already; for a game without it:
+
+1. **Install** the kit at the newest tag (README: Install), then add `src/data/logs.ts`: the
+   upload rules (`maxBytes` 2 MB, `keepDays` 90, `codeLength` 4, `branchChars` 40), `keepEvents`,
+   the menu's `gesture` and the frame `recorder` rules, as zod-validated data. Check the gesture
+   with `gestureProblems` in the data checks.
+2. **Start the logger** at the top of `main.ts` with `startLogger` (a `dbName` of its own, the
+   build from `buildLabel(branch, commit)`; Cloudflare Pages sets `CF_PAGES_BRANCH` and
+   `CF_PAGES_COMMIT_SHA` at build time, so pass them through Vite's `define`). Mount
+   `mountDebugMenu` and feed a `FrameRecorder` every frame.
+3. **Choose events**: what you'd want after a playtest you didn't watch. Each action started and
+   finished, rewards, level-ups, saves loaded, thrown away or failed, things that go wrong (a walk
+   that stalls, a sound that won't play) with where, and the frame rate per screen. Name them
+   `area.what`. Replace `console.*` lines with events. Never log photos, typed text, anything
+   outside the game, or more about a child than the game's data already holds. Unit-test the
+   events' shape where the rules make them.
+4. **Add the endpoint**: `functions/api/logs.ts`, three lines (README). It's write-only; never
+   add a way to read logs through the site.
+5. **Bind the KV namespace**: in Cloudflare, create a KV namespace (`<game>-logs`) and bind it as
+   `LOGS` on the Pages project, for **preview and production** both (Settings → Bindings), then
+   redeploy. Only the owner or the lead session does this; builders never touch Cloudflare.
+6. **Prove the round trip** once from a branch preview: open the menu with the gesture, Send, and
+   read the log back by its code (`npx qc-read-log <code>`; README: Reading a log back). The token
+   lives in the environment, never in a repo, chat or note.
+7. **Test without uploading**: every e2e test that sends mocks `**/api/logs` with `page.route`
+   (README: Testing it), the success and the error path, upright and sideways.

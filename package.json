@@ -1,6 +1,6 @@
 {
   "name": "@qcfailed/kit",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "QC Failed's shared code for its games and sites: one folder per piece, installed by exact version.",
   "type": "module",
   "repository": "github:BDubDesigns/qc-kit",
@@ -9,15 +9,21 @@
   ],
   "exports": {
     "./back-guard": "./dist/back-guard/index.js",
+    "./debug-menu": "./dist/debug-menu/index.js",
     "./dig": "./dist/dig/hole.js",
     "./dig/soil": "./dist/dig/soil.js",
     "./e2e-shards": "./dist/e2e-shards/plan.js",
     "./e2e-shards/reporter": "./dist/e2e-shards/reporter.js",
-    "./hit-map": "./dist/hit-map/index.js"
+    "./hit-map": "./dist/hit-map/index.js",
+    "./logs": "./dist/logs/index.js",
+    "./logs/browser": "./dist/logs/browser.js",
+    "./logs/endpoint": "./dist/logs/endpoint.js",
+    "./perf": "./dist/perf/index.js"
   },
   "bin": {
     "qc-merge-timings": "dist/e2e-shards/merge.js",
-    "qc-plan-machines": "dist/e2e-shards/machines.js"
+    "qc-plan-machines": "dist/e2e-shards/machines.js",
+    "qc-read-log": "dist/logs/readCli.js"
   },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
