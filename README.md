@@ -10,6 +10,9 @@ reaches a project only when that project bumps the version in a PR.
 | [`hit-map`](#hit-map)       | Maps and tests where a tap, drag or aim counts as a hit, asking the game | 0.2.0 |
 | [`back-guard`](#back-guard) | The phone's back button pauses the game instead of leaving it            | 0.3.0 |
 | [`dig`](#dig)               | Digging a hole and pushing its dirt back in (rules), and its soil (view) | 0.3.0 |
+| [`logs`](#logs)             | A playtest logger, Send logs to `/api/logs`, and reading a log back      | 0.4.0 |
+| [`perf`](#perf)             | Frame rates per screen in the log, and a self-driving frame-rate tour    | 0.4.0 |
+| [`debug-menu`](#debug-menu) | A hidden grown-ups' menu (secret corner taps) with Send logs             | 0.4.0 |
 
 `e2e-shards` also sizes CI since 0.3.0: [CI that sizes itself](#ci-that-sizes-itself).
 
@@ -21,7 +24,7 @@ it. The lessons behind each piece are in Notion's Testing playbook (QC Failed).
 Until there's an npm scope, install straight from a release tag:
 
 ```bash
-npm install --save-exact "@qcfailed/kit@github:BDubDesigns/qc-kit#v0.3.0"
+npm install --save-exact "@qcfailed/kit@github:BDubDesigns/qc-kit#v0.4.0"
 ```
 
 `dist/` is committed so this works without a build step; CI checks it matches the source.
@@ -292,6 +295,194 @@ scene.add(soil.mesh);
 dug = digMore(dug, from, to, data.dig);
 soil.update({ dug, open: 1, heaps, rise: 0 });
 ```
+
+## logs
+
+A playtest logger and a way to get a phone's log home. On a phone nobody can open the console, so
+the game logs what happened as events, the phone keeps them, and a grown-up taps **Send logs** in
+the hidden [`debug-menu`](#debug-menu): the log goes to the game's `/api/logs`, is kept in Workers
+KV for 90 days, and the phone shows a short code (`K7QX`) to quote. Claude reads it back by that
+code. From Empty Your Warchest, where Brandon called it "incredibly useful".
+
+Three entry points, so rules code never pulls in the DOM:
+
+- `@qcfailed/kit/logs` (pure): `EventLogger`, `MemorySink`, the `Log` interface (anything with
+  `log(type, data)`), the export format, `fitExport`, `buildLabel`, and the code and key rules.
+- `@qcfailed/kit/logs/browser`: `startLogger` (IndexedDB on the phone, `session.start`, errors),
+  `watchForErrors`, `sendLogs`, `logFile` and `saveFile`.
+- `@qcfailed/kit/logs/endpoint`: `logsEndpoint`, the Cloudflare Pages Function.
+
+And a command, `qc-read-log <code>`, to fetch a sent log.
+
+```ts
+// src/data/logs.ts: the game's own numbers, validated with zod at startup.
+export const logs = {
+  upload: { maxBytes: 2 * 1024 * 1024, keepDays: 90, codeLength: 4, branchChars: 40 },
+  keepEvents: 50_000,
+};
+
+// main.ts
+import { buildLabel } from '@qcfailed/kit/logs';
+import { startLogger } from '@qcfailed/kit/logs/browser';
+
+const build = buildLabel(import.meta.env.VITE_BRANCH, import.meta.env.VITE_COMMIT);
+const logger = await startLogger({
+  dbName: 'my-game-logs',
+  keepEvents: data.logs.keepEvents,
+  build,
+  start: { save: data.save.version },
+  screen: () => screenNow(),
+});
+logger.log('save.loaded', { version: 7 });
+```
+
+```ts
+// functions/api/logs.ts: the whole file.
+import { logsEndpoint } from '@qcfailed/kit/logs/endpoint';
+import { logs } from '../../src/data/logs';
+
+export const onRequest = logsEndpoint(logs.upload);
+```
+
+**Options.** `UploadRules`: `maxBytes` (the endpoint's cap; KV takes 25 MB, 2 MB is plenty),
+`keepDays` (KV deletes it after), `codeLength` (4 or more; letters that can't be misread),
+`branchChars` (how much of the branch goes in the key). `startLogger`: `dbName` (one per game),
+`keepEvents` (the oldest go first), `build`, `start` (more for `session.start`), `screen` (added
+to every error). `logsEndpoint(rules, { binding })`: the KV binding's name, `LOGS` by default.
+
+**What it logs by itself:** `session.start` (build, browser, viewport and pixel ratio),
+`logger.memoryFallback` (storage wouldn't open), `app.error`, `app.rejection`, `app.loadError`;
+the menu adds `debug.open`, `debug.send`, `debug.saveFile`, `debug.item`.
+
+**Pitfalls**
+
+- **Log what you'd want to read after a playtest,** not every frame: actions started and finished,
+  rewards, saves, failures, and where. A sample of the frame rate per screen comes from
+  [`perf`](#perf)'s recorder. Event types are `area.what`; data is plain JSON.
+- **Never log what isn't the game's:** no photos, no free text a child typed, nothing about the
+  child beyond what's already in the game's data. The log leaves the phone.
+- **The endpoint is write-only on purpose.** There's no read route; don't add one. Logs are read
+  with the Cloudflare API (below), with a token that never goes in a repo, a chat or a note.
+- **The Pages project needs a KV binding named `LOGS`** for preview and production both, or Send
+  says "No LOGS KV binding" (the endpoint answers 500 with that).
+- **Tests must never upload.** Mock it: `page.route('**/api/logs', …)` (below).
+- `sendLogs` never throws, and leaves out the oldest events (`dropped`) to fit under `maxBytes`.
+- `saveFile` must be called straight from a tap: phones only share right after one. The file is
+  JSON named `.json.txt`, because Chrome on Android won't share `.json`.
+- `startLogger` is async (it opens IndexedDB, a few ms). Top-level `await` in `main.ts` is fine
+  with Vite's default target; the game's first frame waits for it, and its first events are in.
+
+### Reading a log back
+
+```bash
+CLOUDFLARE_API_TOKEN=… CLOUDFLARE_ACCOUNT_ID=… LOGS_NAMESPACE_ID=… npx qc-read-log K7QX
+```
+
+It lists the namespace's keys (`<time>-<branch>-<code>`), takes the newest ending in `-K7QX`, and
+saves it as `log-K7QX.json`. The token needs **Workers KV Storage: Read**. By hand, it's two calls
+to the Cloudflare API: `GET /accounts/{account}/storage/kv/namespaces/{ns}/keys` (pages with
+`cursor`), then `GET …/values/{key}`.
+
+### Testing it
+
+```ts
+await page.route('**/api/logs', (route) => route.fulfill({ json: { code: 'K7QX', key: 'x' } }));
+// …open the menu, tap Send logs, expect the code on screen; then the error path:
+await page.route('**/api/logs', (route) =>
+  route.fulfill({ status: 500, json: { error: 'KV down' } }),
+);
+```
+
+`route.request().postDataJSON()` is the export: `{ exportedAt, build, events }`.
+
+## perf
+
+Frame rates, for budget-phone checks. `FrameRecorder` is fed every frame and logs a `perf.frames`
+event per stretch on one screen at one pixel ratio: `averageFps`, `low1Fps` (the 1% low),
+`slowFrames` (over 33 ms), `worstMs`, `frames`, `seconds`, `pixelRatio`, and any `context` you set
+(a tour's pass). `tourAt` / `TourClock` schedule a self-driving tour of the game's screens, once per
+pass (each at its own pixel-ratio cap), for a phone nobody's holding (a Remote Test Lab booking).
+Pure: no DOM, no three.js.
+
+```ts
+import { FrameRecorder, TourClock, combineSamples } from '@qcfailed/kit/perf';
+
+const recorder = new FrameRecorder(logger, data.perf.recorder);
+// each frame:
+recorder.frame(nowMs - lastMs, screenNow(), renderer.getPixelRatio());
+// before Send:
+recorder.flush();
+
+// ?perf: a tour.
+const tour = new TourClock(data.perf.tour);
+const at = tour.advance(dtS);
+if (!at.done && at.entered) {
+  recorder.context = { pass: at.pass.id };
+  goTo(at.step.id);
+  capPixelRatio(at.pass.pixelRatioCap);
+}
+```
+
+**Options.** `RecorderRules`: `sampleS` (longest sample), `minS` (shorter aren't logged),
+`slowMs` (33), `pauseMs` (a longer frame is the page in the background, not counted).
+`TourPlan`: `steps` (`{ id, seconds }`) and `passes` (`{ id, pixelRatioCap }`).
+
+**Pitfalls**
+
+- Feed it the real time between frames (`requestAnimationFrame`'s timestamps), not the clamped
+  step the game's rules use: a clamped step hides the hitches you're looking for.
+- A tour must never save the game: it changes things to get round fast.
+- A screen name per place, not per frame's detail: the summary groups by it.
+- `combineSamples` keeps the lowest 1% low of a group's samples: a conservative figure.
+
+## debug-menu
+
+A hidden menu for grown-ups: no button shows, so a child's own link gives nothing away. It opens on
+a pattern of quick corner taps (say top-left, top-left, top-right, top-right, top-left within 3 s)
+that one corner mashed, or ordinary play, won't hit. It has **Send logs** (the code shown big),
+**Save logs to a file**, and any sections the game adds.
+
+```ts
+import { gestureProblems, mountDebugMenu } from '@qcfailed/kit/debug-menu';
+
+const menu = mountDebugMenu({
+  root: document.body,
+  logger,
+  build,
+  upload: data.logs.upload,
+  filePrefix: 'my-game-log',
+  gesture: data.logs.gesture, // { pattern, windowMs, cornerPx }
+  sections: [
+    {
+      title: 'Frame rate',
+      note: 'Reloads into the tour.',
+      items: [{ label: 'Run the tour', run: () => location.assign('?perf') }],
+    },
+  ],
+  onOpen: () => game.pause(),
+  beforeExport: () => recorder.flush(),
+});
+// menu.open(), menu.close(), menu.send() (for a Send button elsewhere, e.g. a tour's summary)
+```
+
+**Options.** `root` (its corners are the tap targets), `logger`, `build`, `upload`
+(`maxBytes`), `endpoint` (`/api/logs`), `filePrefix`, `gesture`, `title`, `sections`
+(`{ title, note?, items: [{ label, run(say) }] }`), `style` (false to skip the kit's stylesheet),
+`onOpen`, `onClose`, `beforeExport`.
+
+**Pitfalls**
+
+- Check the pattern in the game's data checks with `gestureProblems` (3+ taps, 2+ corners).
+  Rules and data code import it from `@qcfailed/kit/debug-menu/gesture`, the pure half (no DOM).
+- The taps are listened for on the window in the capture phase and stop nothing: a corner tap still
+  reaches the game. Keep the game's own buttons out of the exact corners if that matters.
+- Styling: it adds `debugMenuCss` (classes `qc-debug-*`). Sized in `--qc-debug-u` (1px): set it
+  to the game's own unit on `.qc-debug-panel` to scale with the page. Sections flow into columns
+  when there's room, so it works upright and sideways.
+- Test hooks: the panel is `role="dialog"` named "Debug menu"; after Send its `data-sent` is the
+  code (or `failed`); the code is the element labelled "Log code".
+- In e2e, open it with real taps (`page.mouse.click` or `tap` at the corners), not by calling
+  `open()`: that's what proves the gesture works.
 
 ## Adding a piece
 
