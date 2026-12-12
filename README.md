@@ -473,6 +473,7 @@ const menu = mountDebugMenu({
 **Pitfalls**
 
 - Check the pattern in the game's data checks with `gestureProblems` (3+ taps, 2+ corners).
+  Rules and data code import it from `@qcfailed/kit/debug-menu/gesture`, the pure half (no DOM).
 - The taps are listened for on the window in the capture phase and stop nothing: a corner tap still
   reaches the game. Keep the game's own buttons out of the exact corners if that matters.
 - Styling: it adds `debugMenuCss` (classes `qc-debug-*`). Sized in `--qc-debug-u` (1px): set it

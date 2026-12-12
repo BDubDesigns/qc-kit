@@ -10,6 +10,7 @@
   "exports": {
     "./back-guard": "./dist/back-guard/index.js",
     "./debug-menu": "./dist/debug-menu/index.js",
+    "./debug-menu/gesture": "./dist/debug-menu/gesture.js",
     "./dig": "./dist/dig/hole.js",
     "./dig/soil": "./dist/dig/soil.js",
     "./e2e-shards": "./dist/e2e-shards/plan.js",
