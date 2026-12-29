@@ -1,6 +1,6 @@
 {
   "name": "@qcfailed/kit",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "description": "QC Failed's shared code for its games and sites: one folder per piece, installed by exact version.",
   "type": "module",
   "repository": "github:BDubDesigns/qc-kit",
@@ -19,7 +19,10 @@
     "./logs": "./dist/logs/index.js",
     "./logs/browser": "./dist/logs/browser.js",
     "./logs/endpoint": "./dist/logs/endpoint.js",
-    "./perf": "./dist/perf/index.js"
+    "./perf": "./dist/perf/index.js",
+    "./tuning": "./dist/tuning/index.js",
+    "./tuning/browser": "./dist/tuning/browser.js",
+    "./tuning/endpoint": "./dist/tuning/endpoint.js"
   },
   "bin": {
     "qc-merge-timings": "dist/e2e-shards/merge.js",

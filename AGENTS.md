@@ -50,3 +50,17 @@ Every game logs its playtests and can send a log home from a phone (README: `log
    lives in the environment, never in a repo, chat or note.
 7. **Test without uploading**: every e2e test that sends mocks `**/api/logs` with `page.route`
    (README: Testing it), the success and the error path, upright and sideways.
+
+## Adding live tuning to a game
+
+game-starter has this already; for a game without it (README: `tuning`):
+
+1. **List the dials** in `src/data/tuning.ts`, a line for each number worth feeling out, and check them
+   with `tuningProblems` in the data checks. Only numbers the game reads live, every frame.
+2. **Mount it** in `main.ts` with `mountTuning`, and put the switch where the game keeps its settings, or
+   in the debug menu. It stays off until somebody switches it on.
+3. **Add the endpoint**: `functions/api/tuning.ts`, three lines.
+4. **Stop there until the owner says yes to a database** for that game. The sliders work without one.
+   Then README: "Setting it up for a game". Prefer binding the database that's already there.
+5. **On a call,** change one or two dials at a time, say what you changed, and put the numbers they like
+   in the game's data files afterwards.
