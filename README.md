@@ -13,6 +13,7 @@ reaches a project only when that project bumps the version in a PR.
 | [`logs`](#logs)             | A playtest logger, Send logs to `/api/logs`, and reading a log back      | 0.4.0 |
 | [`perf`](#perf)             | Frame rates per screen in the log, and a self-driving frame-rate tour    | 0.4.0 |
 | [`debug-menu`](#debug-menu) | A hidden grown-ups' menu (secret corner taps) with Send logs             | 0.4.0 |
+| [`tuning`](#tuning)         | Changes a game's numbers while it's played, by slider or from away       | 0.5.0 |
 
 `e2e-shards` also sizes CI since 0.3.0: [CI that sizes itself](#ci-that-sizes-itself).
 
@@ -24,7 +25,7 @@ it. The lessons behind each piece are in Notion's Testing playbook (QC Failed).
 Until there's an npm scope, install straight from a release tag:
 
 ```bash
-npm install --save-exact "@qcfailed/kit@github:BDubDesigns/qc-kit#v0.4.0"
+npm install --save-exact "@qcfailed/kit@github:BDubDesigns/qc-kit#v0.5.0"
 ```
 
 `dist/` is committed so this works without a build step; CI checks it matches the source.
@@ -483,6 +484,172 @@ const menu = mountDebugMenu({
   code (or `failed`); the code is the element labelled "Log code".
 - In e2e, open it with real taps (`page.mouse.click` or `tap` at the corners), not by calling
   `open()`: that's what proves the gesture works.
+
+## tuning
+
+Change a game's numbers while it's being played. Somebody drives and says what feels off; somebody
+else changes the number, and the running game has it within about 5 seconds, with a note on the
+screen of what changed. Or they do it themselves, with sliders. From Snow Day, where it was made for
+tuning a car on a phone in the middle of a call.
+
+It's **off until somebody switches it on**, on that device only. Off, the game is exactly as it
+shipped, shows nothing and asks nobody for anything.
+
+- **A switch**, wherever the game keeps its settings, or in the [`debug-menu`](#debug-menu).
+- **A short code** for the device on a small sign, such as Moose 42. Pressing it opens the sliders.
+- **The sliders,** in pages, with Undo, Reset all, Copy (what changed, ready for the data files) and
+  Load the latest. They leave part of the game in sight.
+- **Changes from away,** by that code. Every one is checked against its slider's range, and says so on
+  the screen.
+
+Three entry points, so rules and data code never pull in the DOM:
+
+- `@qcfailed/kit/tuning` (pure): the types, `tuningProblems`, `Tuner`, `Listener`.
+- `@qcfailed/kit/tuning/browser`: `mountTuning`, everything on the screen.
+- `@qcfailed/kit/tuning/endpoint`: `tuningEndpoint`, the Cloudflare Pages Function, and the table.
+
+```ts
+// src/data/tuning.ts: a line for each number worth turning. `id` is where it lives in the data.
+import type { TuningRules } from '@qcfailed/kit/tuning';
+
+const mph = { unit: ' mph', times: 2.23694 }; // the data's m/s, shown as mph
+
+export const tuning = {
+  game: 'my-game',
+  url: './api/tuning',
+  everyS: 5,
+  slowestS: 60,
+  keep: 150,
+  newsS: 6,
+  title: 'Car tuning',
+  groups: [
+    {
+      name: 'Speed',
+      dials: [
+        {
+          id: 'drive.topMps',
+          name: 'Top speed',
+          says: 'How fast it goes flat out',
+          ...mph,
+          min: 10,
+          max: 100,
+          step: 1,
+        },
+      ],
+    },
+  ],
+} satisfies TuningRules;
+
+// The data checks: a dial for a number that isn't there, or that starts outside its own range.
+for (const problem of tuningProblems(data, data.tuning)) issue(['tuning'], problem);
+
+// main.ts
+import { mountTuning } from '@qcfailed/kit/tuning/browser';
+
+const tuning = mountTuning({
+  root: document.body,
+  data, // the validated data the game reads: the dials are written straight into it
+  rules: data.tuning,
+  logger,
+  storageKey: 'my-game-tuning',
+});
+tuning.on = true; // from the game's switch. It's remembered on this device
+tuning.name; // Moose 42, to show beside the switch
+```
+
+```ts
+// functions/api/tuning.ts: the whole file.
+import { tuningEndpoint } from '@qcfailed/kit/tuning/endpoint';
+import { tuning } from '../../src/data/tuning';
+
+export const onRequest = tuningEndpoint(tuning.game);
+```
+
+**Options.** `TuningRules`: `game` (its name in the database), `url`, `everyS` (how often it asks),
+`slowestS` (the slowest it gets with no answer), `keep` (changes remembered for undo), `newsS` (how
+long a note stays), `title`, `groups`, `words` (the kit's own if left out). `mountTuning`: `note` (a
+line under a page, such as a top speed worked out from its dials), `send` (adds Send log),
+`onOpen` and `onClose`, `style` (false to skip the kit's stylesheet), `source` (somewhere else to get
+changes from). `tuning.load()` asks right now and `tuning.open()` brings the sliders up, for a key or
+a controller; `tuning.logNow()` logs how it's set, at the start of a round.
+
+**What it logs by itself:** `tune.on`, `tune.off`, `tune.change` (each dial, from and to, and by whom),
+`tune.refused`, and `tune.now` from `logNow()`.
+
+### Setting it up for a game
+
+The sliders work with none of this. Changes from away need a database, and **the owner says yes to
+that first**, for each game: it's a new piece on their Cloudflare account. Until then the panel says
+"Not connected yet", and a game that's switched on asks at most once a minute.
+
+1. **A D1 database.** One serves every game (each row names its game), so bind the one that's there if
+   there is one. Otherwise `npx wrangler d1 create qc-tuning`, then make its table, once:
+
+   ```sql
+   CREATE TABLE IF NOT EXISTS tuning (
+     n INTEGER PRIMARY KEY AUTOINCREMENT,
+     at INTEGER NOT NULL DEFAULT (unixepoch()),
+     game TEXT NOT NULL,
+     -- The device it's for, as its screen says it: moose-42.
+     code TEXT NOT NULL,
+     -- A dial's id (drive.steer.perS), or undo, back or reset.
+     what TEXT NOT NULL,
+     -- In the units on the screen. NULL is the game's own number. For back, it's minutes.
+     value REAL,
+     -- What was said that led to it. It never leaves the database.
+     why TEXT
+   );
+   CREATE INDEX IF NOT EXISTS tuning_newest ON tuning (game, code, n);
+   ```
+
+2. **Bind it** as `TUNING` on the game's Pages project, for **preview and production** both (Settings
+   → Bindings), then deploy again.
+3. **Prove it** once from a preview: switch it on, send a change to its code, and see the note come up.
+
+No key goes in the repo, a chat or a note. The site can only read the table, so nobody can turn a dial
+through it, and `why` never leaves the database.
+
+### Sending a change
+
+With the Cloudflare API (or `npx wrangler d1 execute qc-tuning --remote --command "…"`). `code` is what
+the device shows, in lower case with a dash (Moose 42 is `moose-42`), and `value` is in the units on
+the screen:
+
+```sql
+INSERT INTO tuning (game, code, what, value, why) VALUES ('my-game', 'moose-42', 'drive.topMps', 60, 'too slow');
+INSERT INTO tuning (game, code, what) VALUES ('my-game', 'moose-42', 'undo');        -- the last change
+INSERT INTO tuning (game, code, what, value) VALUES ('my-game', 'moose-42', 'back', 5); -- 5 minutes ago
+INSERT INTO tuning (game, code, what) VALUES ('my-game', 'moose-42', 'reset');       -- the game's own numbers
+```
+
+A `value` of NULL puts one dial back. Several rows in one statement are one change, so one undo takes
+them all back. Never change or delete a row: undoing is one more. On a call, change one or two dials at
+a time, or nobody can tell which one helped.
+
+**Pitfalls**
+
+- **The game must read the number every frame.** One that's copied at the start (a mesh sized once, a
+  camera set once) won't change until it's made again. Read it live, or leave it off the list.
+- **Give the game and `mountTuning` the same data object,** and don't freeze it.
+- **Test both ends of every dial** against the game's data checks, so no slider can break the game.
+- **While `tuning.isOpen`, the game still gets touches** outside the panel, on purpose: that's how you
+  feel the change. Use `onOpen` and `onClose` if it shouldn't.
+- The numbers somebody likes go in the game's data files, in a PR. Tuning is only ever on one device.
+- Styling: it adds `tuningCss` (classes `qc-tune-*`), sized in `--qc-tune-u` (1px). The sign sits at the
+  top in the middle; move it with `.qc-tune-sign` if the game has something there.
+
+### Testing it
+
+Mock the endpoint, so a test never asks a real one. `data-tuning` on `<body>` says how it's going
+(`off`, `asking`, `listening`, `unset`, `offline`):
+
+```ts
+await page.route('**/api/tuning*', (route) =>
+  route.fulfill({ json: { sent: [{ n: 1, what: 'drive.topMps', value: 60, ago: 1 }] } }),
+);
+// …switch it on, then expect the note:
+await expect(page.locator('.qc-tune-news')).toContainText('Top speed: 60 mph');
+```
 
 ## Adding a piece
 
